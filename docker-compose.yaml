@@ -1,0 +1,255 @@
+x-kafka-environment: &kafka-environment
+  CLUSTER_ID: X0C-IzUzRy2LoUx1QD14dQ
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+  KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_LOG_DIRS: /var/lib/kafka/data
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+  KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+
+x-kafka-healthcheck: &kafka-healthcheck
+  test: [CMD, /opt/kafka/bin/kafka-topics.sh, --bootstrap-server, localhost:19092, --list]
+  interval: 10s
+  timeout: 10s
+  retries: 30
+  start_period: 30s
+
+services:
+  kafka-1:
+    image: apache/kafka:4.4.0
+    hostname: kafka-1
+    ports:
+      - "127.0.0.1:29092:9092"
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:19092,EXTERNAL://localhost:29092
+    volumes:
+      - kafka-1-data:/var/lib/kafka/data
+    healthcheck: *kafka-healthcheck
+
+  kafka-2:
+    image: apache/kafka:4.4.0
+    hostname: kafka-2
+    ports:
+      - "127.0.0.1:39092:9092"
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:19092,EXTERNAL://localhost:39092
+    volumes:
+      - kafka-2-data:/var/lib/kafka/data
+    healthcheck: *kafka-healthcheck
+
+  kafka-3:
+    image: apache/kafka:4.4.0
+    hostname: kafka-3
+    ports:
+      - "127.0.0.1:49092:9092"
+    environment:
+      <<: *kafka-environment
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:19092,EXTERNAL://localhost:49092
+    volumes:
+      - kafka-3-data:/var/lib/kafka/data
+    healthcheck: *kafka-healthcheck
+
+  kafka-topics-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:19092 \
+          --create --if-not-exists --topic events \
+          --partitions 3 --replication-factor 3 \
+          --config min.insync.replicas=2
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:19092 \
+          --create --if-not-exists --topic events.dlt \
+          --partitions 3 --replication-factor 3
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:19092 \
+          --describe --topic events
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:19092 \
+          --describe --topic events.dlt
+    restart: "no"
+
+  producer-1:
+    build: ./producer
+    volumes:
+      - producer-1-data:/data
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+    environment:
+      POD_ID: producer-1
+      RATE_PER_SECOND: ${RATE_PER_SECOND:-10}
+      KEY_MODE: ${KEY_MODE:-user_id}
+    stop_grace_period: 60s
+
+  producer-2:
+    build: ./producer
+    volumes:
+      - producer-2-data:/data
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+    environment:
+      POD_ID: producer-2
+      RATE_PER_SECOND: ${RATE_PER_SECOND:-10}
+      KEY_MODE: ${KEY_MODE:-user_id}
+    stop_grace_period: 60s
+
+  producer-3:
+    build: ./producer
+    volumes:
+      - producer-3-data:/data
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+    environment:
+      POD_ID: producer-3
+      RATE_PER_SECOND: ${RATE_PER_SECOND:-10}
+      KEY_MODE: ${KEY_MODE:-user_id}
+    stop_grace_period: 60s
+
+  sink:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: events
+      POSTGRES_USER: events
+      POSTGRES_PASSWORD: events
+    volumes:
+      - sink-data:/var/lib/postgresql/data
+      - ./sink/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U events -d events"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  consumer-1:
+    build: ./consumer
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+      sink:
+        condition: service_healthy
+    environment:
+      WORKER_ID: consumer-1
+      DATABASE_URL: postgresql://events:events@sink:5432/events
+      PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-10}
+    stop_grace_period: 60s
+
+  consumer-2:
+    build: ./consumer
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+      sink:
+        condition: service_healthy
+    environment:
+      WORKER_ID: consumer-2
+      DATABASE_URL: postgresql://events:events@sink:5432/events
+      PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-10}
+    stop_grace_period: 60s
+
+  consumer-3:
+    build: ./consumer
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+      sink:
+        condition: service_healthy
+    environment:
+      WORKER_ID: consumer-3
+      DATABASE_URL: postgresql://events:events@sink:5432/events
+      PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-10}
+    stop_grace_period: 60s
+
+  consumer-4:
+    build: ./consumer
+    depends_on:
+      kafka-topics-init:
+        condition: service_completed_successfully
+      sink:
+        condition: service_healthy
+    environment:
+      WORKER_ID: consumer-4
+      DATABASE_URL: postgresql://events:events@sink:5432/events
+      PROCESSING_DELAY_MS: ${PROCESSING_DELAY_MS:-10}
+    stop_grace_period: 60s
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.11.0
+    command:
+      - --kafka.server=kafka-1:19092
+      - --kafka.server=kafka-2:19092
+      - --kafka.server=kafka-3:19092
+      - --group.filter=events-processor
+      - --topic.filter=events.*
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.28.0
+    volumes:
+      - ./monitoring/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    command: [--path.rootfs=/host]
+    volumes:
+      - /:/host:ro,rslave
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+      - --storage.tsdb.retention.size=256MB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    ports:
+      - 127.0.0.1:3000:3000
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
+    volumes:
+      - ./monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./monitoring/grafana/dashboard.json:/var/lib/grafana/dashboards/kafka.json:ro
+
+  verify:
+    build: ./verify
+    profiles: [verification]
+    environment:
+      GITHUB_LOGIN: ${GITHUB_LOGIN:-}
+      DATABASE_URL: postgresql://events:events@sink:5432/events
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:19092,kafka-2:19092,kafka-3:19092
+
+volumes:
+  kafka-1-data:
+  kafka-2-data:
+  kafka-3-data:
+  producer-1-data:
+  producer-2-data:
+  producer-3-data:
+  sink-data:
+  prometheus-data:

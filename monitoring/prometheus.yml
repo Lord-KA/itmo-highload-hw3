@@ -1,0 +1,34 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: [kafka-exporter:9308]
+
+  - job_name: producers
+    static_configs:
+      - targets: [producer-1:8000, producer-2:8000, producer-3:8000]
+
+  - job_name: consumers
+    static_configs:
+      - targets: [consumer-1:8000, consumer-2:8000, consumer-3:8000, consumer-4:8000]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: [node-exporter:9100]
+
+  - job_name: tcp-probes
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets: [kafka-1:19092, kafka-2:19092, kafka-3:19092, sink:5432]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
