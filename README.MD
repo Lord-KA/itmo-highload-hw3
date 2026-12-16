@@ -10,11 +10,12 @@ http://127.0.0.1:3000/d/kafka-lab/kafka-lab3a-flow-and-failures after setup.
 
 ## Experiment 1
 
+![pic-1](./picture-1.png)
+
 I set up the whole cluster and it became fully operational by 09:32, killed one
 consumer at 09:33, then second one during the rebalance, at 09:34, as the
 result, consumer-4 is now covering partitions 0 and 1 while consumer-3 covers
 partition 2. I stopped the producers to verify and got this report:
-
 ```
 Lord-Ka 2026-11-28T09:35:12.403171+03:00
 user=producer-1-user-1 sink=18050 dlt=366 missing=0 [none] order_violations=0 repeated_seq=0
@@ -69,6 +70,8 @@ lot of backloged messages and it took some time.
 
 ## Experiment 2
 
+![pic-2](./picture-2.png)
+
 At the start of the experiment I killed Kafka-1. Around 09:50 the producer
 delivery rate dropped temporarily while Kafka elected new leaders for partitions
 previously led by Kafka-1. A surviving broker then became leader for two
@@ -87,6 +90,8 @@ can't write anything to the queue. As you can see on "event rate by producer"
 graph, all producers dropped to 0 delivery rate. Even a partition whose leader
 remained on the surviving broker could not acknowledge writes without a second
 in-sync replica.
+
+![pic-3](./picture-3.png)
 
 Now I restart all kafka nodes at 10:00. As you can see, the event rate by
 producer gets back to normal as well as sink inserts. No excessive backlog
